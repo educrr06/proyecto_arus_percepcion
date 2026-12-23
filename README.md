@@ -1,81 +1,55 @@
-# Tarea de Admisión: Percepción (ARUS)
+# LiDAR ground removal for cone detection
 
-Este repositorio contiene la solución a las tareas de admisión para el departamento de Percepción. El objetivo principal es el filtrado de una nube de puntos (LiDAR) para eliminar el suelo y aislar los conos del circuito.
+Removes the ground from a LiDAR point cloud so that the cones marking a Formula Student track stand out. Written in C++ with the [Point Cloud Library](https://pointclouds.org) as my admission task for the Perception department at ARUS, the University of Seville's Formula Student team.
 
-## Tarea 1: Razonamiento del Algoritmo
+| Before: 27,530 points | After: 2,357 points |
+|---|---|
+| ![Point cloud before filtering](images/antes.png) | ![Point cloud after filtering](images/resultado.png) |
 
-Necesitamos eliminar el suelo de la nube de puntos sin perder los datos de los conos; para ello, debemos buscar una forma de diferenciar el suelo. En la nube de puntos, el suelo es el plano que contiene más puntos. Por lo tanto, el problema se reduce a encontrar un algoritmo capaz de hallar este plano.
+On the included scan, the filter discards 91% of the points.
 
-### Ajuste del plano
-El algoritmo selecciona subconjuntos aleatorios de tres puntos (X, Y, Z) para proponer un modelo de plano. Mediante este proceso iterativo (RANSAC), se identifica el plano que contiene el mayor número de puntos coincidentes, permitiendo separar el suelo.
+## How it works
 
-### Tratamiento de rugosidad
-Para gestionar el ruido y las irregularidades del terreno, se introduce un umbral (threshold) respecto al plano estimado.  
-Este umbral permite descartar puntos pertenecientes al suelo.
-
-### Optimización del algoritmo
-Además, podemos optimizar este algoritmo para reducir el coste computacional gracias al dato del ring y la intensidad con la que se devuelve el punto:
-* **Rings:** Los rings de menor índice son los de la parte inferior del LiDAR, que impactan mayoritariamente en el suelo. Por ello, se restringe la búsqueda a estos en vez de tener que iterar entre todos los puntos de la nube.
-* **Intensidad:** El asfalto devuelve una intensidad menor que la del plástico de los conos. Este dato nos permite eliminar puntos que, a pesar de estar fuera del plano, no pertenecen a los objetos de importancia.
-
-### Uso de RANSAC (PCL)
-Para evitar implementar el algoritmo desde cero, utilizaremos la librería **PCL (Point Cloud Library)**, que incluye **RANSAC**, un algoritmo iterativo utilizado para estimar los parámetros de un modelo matemático, permitiéndonos centrar nuestros esfuerzos en la lógica de filtrado y optimización de los parámetros.
-
-### Filtrado final
-Una vez obtenido el plano del suelo, se realizará el filtrado final utilizando:
-* **Distancia al plano:** Se conservarán los puntos fuera del umbral definido.
-* **Intensidad:** Se conservarán los puntos con una intensidad reflejada superior a la media reflejada del suelo.
-
-Solo los puntos que cumplan ambos criterios serán conservados en el resultado final.
-
----
-
-## Tarea 2: Implementación (C++)
-
-La implementación se ha realizado en **C++** utilizando **Ubuntu 22.04**.
-
-### Requisitos previos
-* **Herramientas de desarrollo** (C++, CMake, Git):
-```bash
-sudo apt install build-essential gdb cmake git -y
-```
-* **CloudCompare** para la visualización de resultados.
-```bash
-sudo snap install cloudcompare
-```
-* **PCL** (Point Cloud Library):
-```bash
-sudo apt install libpcl-dev pcl-tools -y
+```mermaid
+flowchart LR
+    A[Full cloud] --> B[Keep lower rings<br>and low intensity]
+    B --> C[Fit ground plane<br>with RANSAC]
+    C --> D[Filter full cloud by<br>distance and intensity]
+    D --> E[objetos.pcd]
 ```
 
-## Compilar el proyecto
+1. **Pick likely ground points.** The lower LiDAR rings mostly hit the ground, and asphalt reflects less than cones. Searching only those points gives RANSAC less work.
+2. **Fit the plane.** RANSAC proposes planes from random groups of three points and keeps the one that matches the most points.
+3. **Filter the full cloud.** A point stays only if it is far enough from the plane *and* reflective enough.
 
-``` bash
+### Why two criteria
+
+Distance alone wasn't enough. A high threshold cut off the base of the cones, and a low one left noise from the uneven asphalt. Adding intensity removes that noise without raising the threshold.
+
+| Parameter | Value |
+|---|---|
+| Rings used to fit the plane | 0 to 10 |
+| Maximum intensity to fit the plane | 40 |
+| RANSAC distance threshold | 0.2 m |
+| Minimum distance to the ground | 0.4 m |
+| Minimum intensity to keep a point | 30 |
+
+## Build and run
+
+On Ubuntu:
+
+```bash
+sudo apt install build-essential cmake git libpcl-dev
+git clone https://github.com/educrr06/proyecto_arus_percepcion.git
+cd proyecto_arus_percepcion
 mkdir build && cd build
-cmake ..
-make
+cmake .. && make
 ./eliminar_suelo ../saved_pointcloud.pcd
 ```
 
----
+The result is saved as `objetos.pcd`. You can open it with CloudCompare or `pcl_viewer`.
 
-## Resultados
-Se observa que el suelo ha sido eliminado de forma consistente, conservando la estructura completa de los conos y reduciendo significativamente el ruido residual.
+## Limitations and next steps
 
-| Antes del procesamiento | Después del procesamiento |
-|-------------------------|---------------------------|
-| ![Antes](images/antes.png) | ![Después](images/resultado.png) |
-
-## Problemas y Soluciones
-* **Ruido:** Al aplicar un umbral de distancia (threshold) elevado para absorber las irregularidades del asfalto, se seguía generando mucho ruido residual. Si se eleva más el umbral, se eliminaría la base de los conos, y si se dejaba igual, seguiría apareciendo ruido.
-
-    * **Solución:** Se implementó un filtrado de doble criterio. En lugar de confiar solo en el umbral, se utilizó la intensidad del punto. Dado que el material de los conos refleja más que el asfalto, se eliminan los puntos que, aun estando fuera del plano, no superaban un nivel de intensidad mínimo.
-
-## Trabajo futuro
-* **Intensidad:** En lugar de establecer un umbral fijo para el filtrado por intensidad, calcular la media de las intensidades de los puntos pertenecientes al plano estimado y utilizarla como referencia dinámica.
-
-
-    
-
-
-
+- The thresholds are fixed and tuned on one scan. The next step is to take the intensity threshold from the points on the fitted plane.
+- It separates objects from the ground but doesn't identify cones yet. Some walls and barriers remain.
